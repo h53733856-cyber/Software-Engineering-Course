@@ -1,0 +1,18 @@
+[MAIN]
+py-version = 3.10
+ignore = __pycache__
+
+[MESSAGES CONTROL]
+disable =
+    too-few-public-methods,
+    too-many-arguments,
+    too-many-positional-arguments,
+    too-many-instance-attributes
+
+[FORMAT]
+max-line-length = 110
+
+[DESIGN]
+max-args = 10
+max-locals = 20
+max-public-methods = 32
