@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import uuid
 from campus_trade.database import DatabaseManager
 from campus_trade.models import (
@@ -193,6 +193,25 @@ class ProductService:
 
     # --- M2: Product Publish & Manage ---
 
+    @staticmethod
+    def _validate_draft_details(
+        title: str,
+        description: str,
+        category: str,
+        price: Decimal | str | float,
+    ) -> Decimal:
+        if not (title.strip() and description.strip() and category.strip()):
+            raise BusinessRuleError("Product title, description, and category cannot be empty.")
+        try:
+            decimal_price = Decimal(str(price))
+        except InvalidOperation as exc:
+            raise BusinessRuleError("Product price must be a finite number.") from exc
+        if not decimal_price.is_finite():
+            raise BusinessRuleError("Product price must be a finite number.")
+        if decimal_price <= 0:
+            raise BusinessRuleError("Product price must be greater than zero.")
+        return decimal_price
+
     def create_draft(
         self,
         seller_id: str,
@@ -203,11 +222,7 @@ class ProductService:
     ) -> Product:
         """Creates a new product listing in DRAFT state (Activity Diagram Step 1)."""
         seller = self.user_service.require_active_user(seller_id)
-        decimal_price = Decimal(str(price))
-        if decimal_price <= Decimal("0"):
-            raise BusinessRuleError("Product price must be greater than zero.")
-        if not title.strip() or not category.strip():
-            raise BusinessRuleError("Product title and category cannot be empty.")
+        decimal_price = self._validate_draft_details(title, description, category, price)
 
         product = Product(
             product_id=_new_id("prd"),
@@ -236,8 +251,9 @@ class ProductService:
         product = self.require_product(product_id)
         if product.seller_id != seller_id:
             raise BusinessRuleError("Only the product owner can edit this draft.")
+        decimal_price = self._validate_draft_details(title, description, category, price)
         try:
-            product.save_draft(title, description, category, Decimal(str(price)))
+            product.save_draft(title, description, category, decimal_price)
         except ValueError as exc:
             raise BusinessRuleError(str(exc)) from exc
         self.db.save_product(product)
@@ -250,6 +266,10 @@ class ProductService:
         product = self.require_product(product_id)
         if product.seller_id != seller.user_id:
             raise BusinessRuleError("Only the product owner can submit for review.")
+        if product.status == ProductStatus.DRAFT:
+            self._validate_draft_details(
+                product.title, product.description, product.category, product.price
+            )
         try:
             ProductStateMachine.transition(product, ProductStatus.PENDING_REVIEW, seller=seller)
             product.updated_at = datetime.now().isoformat(timespec="seconds")
